@@ -289,6 +289,10 @@ export const amex: ProviderDefinition = {
     return {
       async login() {
         page = ctx.browser.pages()[0] ?? (await ctx.browser.newPage());
+        await page.addLocatorHandler(page.getByText(/Your session is about to expire/i), async () => {
+          ctx.log("amex: session expiry warning shown, clicking Continue");
+          await page.getByRole("button", { name: /^Continue$/i }).first().click();
+        });
         ctx.log("amex: opening login page");
         await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 45_000 });
         const opened = Date.now();
