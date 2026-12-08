@@ -285,12 +285,16 @@ export const commbank: ProviderDefinition = {
 
           ctx.log(`commbank: ${acct.name}: downloading ${range.since} to ${range.until} as CSV`);
           const dl = await downloadReport(ctx, page, dialog, acct.name);
-          // Playwright keeps downloads in a temp dir removed with the browser; only debug runs keep a copy.
-          const file = await dl.path();
-          if (ctx.debug) await dl.saveAs(join(ctx.debugDir, `commbank-${i}.csv`));
-          const txns = parseCommbankCsv(await readFile(file, "utf8"), acct).filter((t) => t.date >= range.since && t.date <= range.until);
-          ctx.log(`commbank: ${acct.name}: ${txns.length} transactions in range (${dl.suggestedFilename()})`);
-          all.push(...txns);
+          if (!dl) {
+            ctx.log(`commbank: ${acct.name}: 0 transactions in range`);
+          } else {
+            // Playwright keeps downloads in a temp dir removed with the browser; only debug runs keep a copy.
+            const file = await dl.path();
+            if (ctx.debug) await dl.saveAs(join(ctx.debugDir, `commbank-${i}.csv`));
+            const txns = parseCommbankCsv(await readFile(file, "utf8"), acct).filter((t) => t.date >= range.since && t.date <= range.until);
+            ctx.log(`commbank: ${acct.name}: ${txns.length} transactions in range (${dl.suggestedFilename()})`);
+            all.push(...txns);
+          }
 
           await page.goto(HOME_URL, { waitUntil: "domcontentloaded", timeout: 45_000 });
           await settle(page);
@@ -360,14 +364,20 @@ export const commbank: ProviderDefinition = {
 
 /**
  * Press Download in the transaction summary dialog and wait for the file.
+ * Returns null when NetBank reports no transactions in the chosen date range.
  * NetBank sometimes ignores the press or shows "We couldn't create your
  * transaction summary"; both get a few more tries. Files that open in a new
  * tab are caught too.
  */
-async function downloadReport(ctx: ProviderContext, page: Page, dialog: Locator, account: string): Promise<Download> {
+async function downloadReport(ctx: ProviderContext, page: Page, dialog: Locator, account: string): Promise<Download | null> {
   const errorDialog = page.locator('dialog[aria-describedby="transaction-summary-download-error-description"][open]');
+  const noTransactions = dialog.locator("#transaction-report-date-range-error-errormessage").filter({ hasText: /no transactions found/i });
   // The count shows once NetBank has taken the dates in; pressing before that can be ignored.
-  await dialog.getByText(/This summary will show/i).first().waitFor({ timeout: 10_000 }).catch(() => {});
+  await Promise.race([
+    dialog.getByText(/This summary will show/i).first().waitFor({ timeout: 10_000 }),
+    noTransactions.waitFor({ timeout: 10_000 }),
+  ]).catch(() => {});
+  if (await noTransactions.isVisible().catch(() => false)) return null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     const file = anyDownload(ctx.browser, 30_000);
     if (attempt === 1 || !(await errorDialog.isVisible().catch(() => false))) await dialog.locator(SEL.downloadFile).click();
@@ -378,8 +388,13 @@ async function downloadReport(ctx: ProviderContext, page: Page, dialog: Locator,
         () => "error" as const,
         () => "nothing" as const,
       ),
+      noTransactions.waitFor({ timeout: 30_000 }).then(
+        () => "empty" as const,
+        () => "nothing" as const,
+      ),
     ]);
     file.stop();
+    if (outcome === "empty") return null;
     if (typeof outcome === "object") return outcome;
     if (attempt === 3) break;
     if (outcome === "error") ctx.log(`commbank: ${account}: NetBank couldn't create the summary, trying again shortly`);
