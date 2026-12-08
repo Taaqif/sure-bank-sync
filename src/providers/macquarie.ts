@@ -239,14 +239,14 @@ export const macquarie: ProviderDefinition = {
         // input; Apply enables only once its fromDate/toDate controls hold dates.
         const from = page.locator('input.mat-start-date, input[formcontrolname="fromDate"]').first();
         const to = page.locator('input.mat-end-date, input[formcontrolname="toDate"]').first();
-        const apply = page.locator("button.mq-filter__dropdown-footer-button").filter({ hasText: /^\s*Apply\s*$/ }).locator("visible=true").first();
+        const apply = page.locator("button.mq-filter__dropdown-footer-button").filter({ hasText: /^\s*Apply\s*$/ }).first();
         if (await from.count()) {
           for (const [box, value] of [[from, dmy(range.since)], [to, dmy(range.until)]] as const) {
             await box.fill(value, { force: true });
             await box.dispatchEvent("blur");
           }
         }
-        if (await apply.isDisabled().catch(() => true)) {
+        if (await apply.isDisabled({ timeout: 2_000 }).catch(() => true)) {
           // Fall back to typing into the visible box like a person.
           const shown = page.locator(".mq-datepicker__input").locator("visible=true").first();
           await shown.click({ timeout: 10_000 });
@@ -259,9 +259,13 @@ export const macquarie: ProviderDefinition = {
 
         await at("apply");
         const enabled = page.locator("button.mq-filter__dropdown-footer-button:not([disabled])").filter({ hasText: /^\s*Apply\s*$/ }).first();
-        await enabled.waitFor({ timeout: 10_000 }).catch(() => {
-          throw new Error("Apply stayed disabled after entering the dates");
+        await enabled.waitFor({ state: "attached", timeout: 10_000 }).catch(async (err: Error) => {
+          const count = await apply.count().catch(() => -1);
+          const vis = await apply.isVisible().catch(() => false);
+          const dis = await apply.isDisabled({ timeout: 1_000 }).catch(() => true);
+          throw new Error(`Apply not ready (count=${count}, visible=${vis}, disabled=${dis}): ${err.message.split("\n")[0]}`);
         });
+        await apply.scrollIntoViewIfNeeded().catch(() => {});
         await apply.click({ timeout: 10_000 });
         await settle(page);
         await at("applied");
