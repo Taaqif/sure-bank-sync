@@ -45,7 +45,7 @@ const SEL = {
   accountName: '[class*="account-info__link__name"]',
   accountNumber: '[class*="_account-number"] [aria-hidden="true"]',
   /** account page -> download dialog */
-  openDownload: (page: Page) => page.getByRole("button", { name: "Download transaction summary", exact: true }),
+  openDownload: (page: Page) => page.getByRole("button", { name: /^Download transaction (history|summary)$/ }),
   dialog: 'dialog[data-tracking-id="transaction-report-modal"]',
   csvOption: 'label:has(input[type="radio"][value="CSV"])',
   downloadFile: '[data-tracking-id="transaction-report-modal--file-download"]',
