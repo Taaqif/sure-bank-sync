@@ -191,6 +191,7 @@ export const anz: ProviderDefinition = {
 
     /** Back to the accounts overview by clicking Home (not by URL). */
     async function goHome() {
+      await dismissDialogs(page, ctx.log);
       if (await page.locator(HOME.tiles).first().isVisible().catch(() => false)) return;
       await page.locator(HOME.navHome).first().click();
       await page.locator(HOME.tiles).first().waitFor({ timeout: 30_000 });
@@ -200,6 +201,7 @@ export const anz: ProviderDefinition = {
     return {
       async login() {
         page = ctx.browser.pages()[0] ?? (await ctx.browser.newPage());
+        await dismissDialogs(page, ctx.log);
         ctx.log("anz: opening login page");
         await page.goto(LOGIN_URL, { waitUntil: "domcontentloaded", timeout: 45_000 });
         await page.locator(SEL.crn).waitFor({ timeout: 30_000 });
@@ -378,3 +380,43 @@ export const anz: ProviderDefinition = {
     };
   },
 };
+
+/**
+ * ANZ occasionally covers the page with an interstitial modal (e.g. "Public
+ * holiday payments" or other announcements). Whenever a dialog is in the way
+ * of a click or typing, dismiss it so navigation can continue.
+ */
+const watched = new WeakSet<Page>();
+export async function dismissDialogs(page: Page, log: (m: string) => void): Promise<void> {
+  if (watched.has(page)) return;
+  watched.add(page);
+  const dialog = page.locator('[role="dialog"], dialog[open]').first();
+  await page.addLocatorHandler(dialog, async () => {
+    for (let i = 0; i < 8 && (await dialog.isVisible().catch(() => false)); i++) {
+      const title = (
+        (await dialog.locator('h1, h2, [id="title"]').first().innerText().catch(() => "")) ||
+        (await dialog.getAttribute("aria-label").catch(() => "")) ||
+        ""
+      ).trim();
+      log(`anz: closing a dialog${title ? ` (${title})` : ""}`);
+      const close = dialog
+        .locator('[data-test-id*="close" i], [data-testid*="close" i], [aria-label*="close" i], [aria-label*="dismiss" i]')
+        .or(
+          dialog.getByRole("button", {
+            name: /^\s*(close|dismiss|ok|okay|got it|accept|continue|skip|done|not now|no thanks|maybe later|i understand)\s*$/i,
+          }),
+        )
+        .locator("visible=true")
+        .first();
+      if (await close.count()) {
+        await close.click();
+      } else {
+        await page.keyboard.press("Escape").catch(() => {});
+        await page.waitForTimeout(400 + Math.random() * 400);
+        if (await dialog.isVisible().catch(() => false)) break;
+        continue;
+      }
+      await page.waitForTimeout(400 + Math.random() * 400);
+    }
+  });
+}

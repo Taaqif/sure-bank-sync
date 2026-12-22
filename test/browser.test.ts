@@ -83,3 +83,38 @@ describe("macquarie What's new popup", () => {
     }
   }, 30_000);
 });
+
+describe("anz interstitial dialogs", () => {
+  it("closes blocking interstitial and stacked dialogs before clicking what's underneath", async () => {
+    const { dismissDialogs } = await import("../src/providers/anz.js");
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`
+        <li tabindex="0" role="button" data-test-id="list-item-home-screen-list-display-0" onclick="this.textContent='opened'">Everyday</li>
+        <div id="modal1" data-test-id="interstitial-modal-accept_backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.4)">
+          <div role="dialog" aria-label="Public holiday payments">
+            <h1 id="title">Public holiday payments</h1>
+            <button data-test-id="interstitial-modal-accept_close_button" aria-label="Close" onclick="document.getElementById('modal1').remove();document.getElementById('modal2').hidden=false">X</button>
+          </div>
+        </div>
+        <div id="modal2" hidden style="position:fixed;inset:0;background:rgba(0,0,0,.4)">
+          <div role="dialog" aria-label="New feature">
+            <h2>New feature</h2>
+            <button onclick="document.getElementById('modal2').remove()">Got it</button>
+          </div>
+        </div>`);
+      const logs: string[] = [];
+      await dismissDialogs(page, (m) => logs.push(m));
+      await page.locator('[data-test-id="list-item-home-screen-list-display-0"]').click({ timeout: 10_000 });
+      expect(await page.locator('[data-test-id="list-item-home-screen-list-display-0"]').innerText()).toBe("opened");
+      expect(await page.locator('[role="dialog"]').count()).toBe(0);
+      expect(logs).toEqual([
+        "anz: closing a dialog (Public holiday payments)",
+        "anz: closing a dialog (New feature)",
+      ]);
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+});
